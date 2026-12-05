@@ -1,0 +1,28 @@
+{
+  "name": "cargomesh",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CargoMesh B2B freight coordination and transportation management platform",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0 <25.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm --workspace=server run dev\" \"npm --workspace=client run dev\"",
+    "dev:server": "npm --workspace=server run dev",
+    "dev:client": "npm --workspace=client run dev",
+    "build": "npm --workspace=client run build",
+    "start": "npm --workspace=server run start",
+    "test": "npm --workspace=server run test && npm --workspace=client run test",
+    "test:server": "npm --workspace=server run test",
+    "test:client": "npm --workspace=client run test"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
