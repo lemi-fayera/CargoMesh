@@ -2,6 +2,7 @@ node_modules/
 dist/
 build/
 coverage/
+server/storage/
 .env
 .env.*
 !.env.example

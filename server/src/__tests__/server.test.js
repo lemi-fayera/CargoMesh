@@ -1,4 +1,5 @@
 import EventEmitter from 'node:events';
+import session from 'express-session';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('server uncaughtException and controlled shutdown', () => {
@@ -45,6 +46,18 @@ describe('server uncaughtException and controlled shutdown', () => {
     vi.doMock('../app.js', () => ({
       createApp: () => ({ listen }),
     }));
+    vi.doMock('connect-mongo', () => ({
+      MongoStore: {
+        create: vi.fn(() => new session.MemoryStore()),
+      },
+    }));
+    vi.doMock('mongoose', () => ({
+      default: {
+        connection: {
+          getClient: vi.fn(() => ({})),
+        },
+      },
+    }));
     vi.doMock('../config/database.js', () => ({
       connectDatabase,
       disconnectDatabase,
@@ -83,6 +96,26 @@ describe('server uncaughtException and controlled shutdown', () => {
     expect(mocks.close.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.closeAllConnections.mock.invocationCallOrder[0],
     );
+    expect(mocks.disconnectDatabase).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it('initiates controlled shutdown and exits with code 1 on unhandledRejection', async () => {
+    const mocks = setupMockedServerModule({ listening: true });
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const { registerProcessHandlers, startServer } = await import('../server.js');
+    const fakeProcess = new EventEmitter();
+    registerProcessHandlers(fakeProcess);
+    await startServer();
+
+    fakeProcess.emit('unhandledRejection', new Error('Async failure'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(errorSpy).toHaveBeenCalledWith('[process] Unhandled rejection: Async failure');
+    expect(mocks.closeAllConnections).toHaveBeenCalledTimes(1);
     expect(mocks.disconnectDatabase).toHaveBeenCalledTimes(1);
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
@@ -131,6 +164,7 @@ describe('server uncaughtException and controlled shutdown', () => {
 
   it('stops accepting requests on a real HTTP server socket after uncaughtException', async () => {
     vi.doUnmock('../app.js');
+    vi.doUnmock('mongoose');
     const disconnectDatabase = vi.fn().mockResolvedValue(undefined);
     const connectDatabase = vi.fn().mockResolvedValue(undefined);
     const loadAndValidateEnv = vi.fn().mockReturnValue({

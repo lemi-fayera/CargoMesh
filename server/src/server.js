@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MongoStore } from 'connect-mongo';
+import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { loadAndValidateEnv } from './config/env.js';
@@ -80,6 +82,7 @@ export function registerProcessHandlers(targetProcess = process) {
   targetProcess.on('unhandledRejection', (reason) => {
     const message = reason instanceof Error ? reason.message : 'Unknown unhandled rejection';
     console.error(`[process] Unhandled rejection: ${message}`);
+    void shutdown('unhandledRejection', 1);
   });
   targetProcess.on('uncaughtException', (error) => {
     const message = error instanceof Error ? error.message : 'Unknown uncaught exception';
@@ -115,7 +118,21 @@ export async function startServer() {
     return null;
   }
 
-  const app = createApp({ corsOrigins: config.corsOrigins });
+  const sessionStore = MongoStore.create({
+    client: mongoose.connection.getClient(),
+    collectionName: 'sessions',
+    ttl: config.sessionTtlSeconds,
+  });
+
+  const app = createApp({
+    corsOrigins: config.corsOrigins,
+    sessionSecret: config.sessionSecret,
+    sessionStore,
+    sessionMaxAgeMs: config.sessionMaxAgeMs,
+    nodeEnv: config.nodeEnv,
+    bcryptWorkFactor: config.bcryptWorkFactor,
+    trustProxy: config.trustProxy,
+  });
 
   try {
     server = app.listen(config.port);

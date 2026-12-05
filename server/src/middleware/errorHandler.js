@@ -40,16 +40,20 @@ export function errorHandler(err, req, res, _next) {
     console.error(`[server-error] ${safeErr.message || 'Unknown internal error'}`);
   }
 
-  res.status(statusCode).json({
-    error: {
-      code:
-        statusCode >= 500
-          ? 'INTERNAL_SERVER_ERROR'
-          : safeErr.code || 'REQUEST_ERROR',
-      message:
-        statusCode >= 500
-          ? 'An unexpected error occurred.'
-          : safeErr.message || 'Request could not be processed.',
-    },
-  });
+  const errorBody = {
+    code:
+      statusCode >= 500
+        ? 'INTERNAL_SERVER_ERROR'
+        : safeErr.code || 'REQUEST_ERROR',
+    message:
+      statusCode >= 500
+        ? 'An unexpected error occurred.'
+        : safeErr.message || 'Request could not be processed.',
+  };
+
+  if (statusCode < 500 && Array.isArray(safeErr.details) && safeErr.details.length > 0) {
+    errorBody.details = safeErr.details;
+  }
+
+  res.status(statusCode).json({ error: errorBody });
 }
