@@ -17,7 +17,7 @@ import {
   QUOTATION_SORT_OPTIONS,
   QUOTATION_STATUSES,
 } from '../constants/quotations.js';
-import { PROVIDER_STATUSES } from '../constants/roles.js';
+import { MEMBERSHIP_STATUSES, ORGANIZATION_ROLES, PROVIDER_STATUSES } from '../constants/roles.js';
 import {
   CLIENT_MANUAL_SHIPMENT_STATUSES,
   MAX_SHIPMENT_WEIGHT_KG,
@@ -2797,4 +2797,199 @@ export function validateListNotificationsQuery(query) {
     page,
     limit,
   };
+}
+
+function rejectDisallowedClientFields(payload, allowedFields, resourceLabel) {
+  const disallowed = Object.keys(payload).filter((key) => !allowedFields.has(key));
+  if (disallowed.length > 0) {
+    throw new AppError(`Request contains unsupported or restricted ${resourceLabel} fields.`, {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details: disallowed.map((field) => ({
+        field,
+        message: `Field "${field}" cannot be supplied by the client on this endpoint.`,
+      })),
+    });
+  }
+}
+
+export function cleanOrganizationDisplayName(name) {
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+}
+
+export function validateUpdateOrganizationInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new AppError('Organization update payload must be an object.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  }
+
+  rejectMongoOperatorKeys(input);
+  rejectDisallowedClientFields(input, new Set(['name']), 'organization');
+
+  const name = cleanOrganizationDisplayName(input.name);
+  if (name.length < 2 || name.length > 120) {
+    throw new AppError('Validation failed for organization settings.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details: [
+        {
+          field: 'name',
+          message: 'Organization name must be between 2 and 120 characters.',
+        },
+      ],
+    });
+  }
+
+  return { name };
+}
+
+export function validateMembershipId(membershipId) {
+  if (typeof membershipId !== 'string' || !mongoose.isValidObjectId(membershipId.trim())) {
+    throw new AppError('Membership ID must be a valid identifier.', {
+      statusCode: 400,
+      code: 'INVALID_MEMBERSHIP_ID',
+    });
+  }
+  return membershipId.trim();
+}
+
+export function validateListOrganizationMembersQuery(query) {
+  const source = query && typeof query === 'object' ? query : {};
+  const details = [];
+
+  const search = typeof source.search === 'string' ? source.search.trim().slice(0, 100) : '';
+
+  let role = '';
+  if (source.role !== undefined && source.role !== '' && source.role !== 'all') {
+    if (typeof source.role !== 'string' || !ORGANIZATION_ROLES.includes(source.role.trim())) {
+      details.push({
+        field: 'role',
+        message: `Role must be one of: ${ORGANIZATION_ROLES.join(', ')}.`,
+      });
+    } else {
+      role = source.role.trim();
+    }
+  }
+
+  let status = 'active';
+  if (source.status !== undefined && source.status !== '') {
+    if (source.status === 'all') {
+      status = 'all';
+    } else if (
+      typeof source.status !== 'string' ||
+      !MEMBERSHIP_STATUSES.includes(source.status.trim())
+    ) {
+      details.push({
+        field: 'status',
+        message: `Status must be one of: all, ${MEMBERSHIP_STATUSES.join(', ')}.`,
+      });
+    } else {
+      status = source.status.trim();
+    }
+  }
+
+  let page = 1;
+  if (source.page !== undefined && source.page !== '') {
+    const parsedPage = Number(source.page);
+    if (!Number.isInteger(parsedPage) || parsedPage < 1 || parsedPage > 10000) {
+      details.push({ field: 'page', message: 'Page must be an integer between 1 and 10000.' });
+    } else {
+      page = parsedPage;
+    }
+  }
+
+  let limit = 20;
+  if (source.limit !== undefined && source.limit !== '') {
+    const parsedLimit = Number(source.limit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+      details.push({ field: 'limit', message: 'Limit must be an integer between 1 and 50.' });
+    } else {
+      limit = parsedLimit;
+    }
+  }
+
+  if (details.length > 0) {
+    throw new AppError('Invalid organization member query parameters.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details,
+    });
+  }
+
+  return {
+    search,
+    role,
+    status,
+    page,
+    limit,
+  };
+}
+
+export function validateAddOrganizationMemberInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new AppError('Team member payload must be an object.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  }
+
+  rejectMongoOperatorKeys(input);
+  rejectDisallowedClientFields(input, new Set(['email', 'role']), 'membership');
+
+  const details = [];
+  const email = normalizeEmail(input.email);
+  if (!email || email.length > 254 || !EMAIL_REGEX.test(email)) {
+    details.push({
+      field: 'email',
+      message: 'A valid registered user email address is required.',
+    });
+  }
+
+  const role = typeof input.role === 'string' ? input.role.trim() : '';
+  if (!ORGANIZATION_ROLES.includes(role)) {
+    details.push({
+      field: 'role',
+      message: `Role must be one of: ${ORGANIZATION_ROLES.join(', ')}.`,
+    });
+  }
+
+  if (details.length > 0) {
+    throw new AppError('Validation failed for team member addition.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details,
+    });
+  }
+
+  return { email, role };
+}
+
+export function validateUpdateOrganizationMemberRoleInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new AppError('Role update payload must be an object.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  }
+
+  rejectMongoOperatorKeys(input);
+  rejectDisallowedClientFields(input, new Set(['role']), 'membership');
+
+  const role = typeof input.role === 'string' ? input.role.trim() : '';
+  if (!ORGANIZATION_ROLES.includes(role)) {
+    throw new AppError('Validation failed for role update.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details: [
+        {
+          field: 'role',
+          message: `Role must be one of: ${ORGANIZATION_ROLES.join(', ')}.`,
+        },
+      ],
+    });
+  }
+
+  return { role };
 }

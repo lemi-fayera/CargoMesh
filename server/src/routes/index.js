@@ -25,6 +25,7 @@ export function createApiV1Router({
     createAuthRouter({ bcryptWorkFactor, nodeEnv, enableRateLimiting }),
   );
   apiV1Router.use('/organizations', organizationRouter);
+  apiV1Router.use('/organization', organizationRouter);
   apiV1Router.use('/transport-providers', transportProviderRouter);
   apiV1Router.use('/vehicles', vehicleRouter);
   apiV1Router.use('/drivers', driverRouter);

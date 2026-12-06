@@ -40,7 +40,10 @@ export function Layout({ children }) {
             </Link>
 
             {status === 'authenticated' && (
-              <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:ml-4">
+              <nav
+                aria-label="Primary navigation"
+                className="flex flex-wrap items-center gap-1 sm:ml-4"
+              >
                 <NavLink
                   to="/dashboard"
                   className={({ isActive }) =>
@@ -112,6 +115,18 @@ export function Layout({ children }) {
                   }
                 >
                   Assignments
+                </NavLink>
+                <NavLink
+                  to="/organization"
+                  className={({ isActive }) =>
+                    `rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      isActive
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`
+                  }
+                >
+                  Organization
                 </NavLink>
               </nav>
             )}

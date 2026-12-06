@@ -107,6 +107,16 @@ export function AuthProvider({ children }) {
     });
   }, []);
 
+  const updateOrganization = useCallback((nextOrganization) => {
+    if (!nextOrganization) {
+      return;
+    }
+    setAuthState((prev) => ({
+      ...prev,
+      organization: nextOrganization,
+    }));
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -115,6 +125,7 @@ export function AuthProvider({ children }) {
         login,
         logout,
         refreshAuth,
+        updateOrganization,
       }}
     >
       {children}

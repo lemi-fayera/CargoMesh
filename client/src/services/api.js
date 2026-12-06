@@ -1034,3 +1034,78 @@ export async function markAllNotificationsRead(options = {}) {
   });
   return result.data;
 }
+
+export async function fetchOrganizationSettings(options = {}) {
+  const result = await apiRequest('/api/v1/organization', {
+    ...options,
+    method: 'GET',
+  });
+  return result.data;
+}
+
+export async function updateOrganizationSettings(payload, options = {}) {
+  const result = await apiRequest('/api/v1/organization', {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+  return result.data;
+}
+
+export async function fetchOrganizationMembers(
+  { search = '', role = '', page = 1, limit = 20 } = {},
+  options = {},
+) {
+  const params = new URLSearchParams();
+  if (search) {
+    params.set('search', search);
+  }
+  if (role && role !== 'all') {
+    params.set('role', role);
+  }
+  if (page) {
+    params.set('page', String(page));
+  }
+  if (limit) {
+    params.set('limit', String(limit));
+  }
+  const qs = params.toString();
+  const suffix = qs ? `?${qs}` : '';
+  const result = await apiRequest(`/api/v1/organization/members${suffix}`, {
+    ...options,
+    method: 'GET',
+  });
+  return result.data;
+}
+
+export async function addOrganizationMember(payload, options = {}) {
+  const result = await apiRequest('/api/v1/organization/members', {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+  return result.data;
+}
+
+export async function updateOrganizationMemberRole(membershipId, payload, options = {}) {
+  const result = await apiRequest(
+    `/api/v1/organization/members/${encodeURIComponent(membershipId)}`,
+    {
+      ...options,
+      method: 'PATCH',
+      body: payload,
+    },
+  );
+  return result.data;
+}
+
+export async function removeOrganizationMember(membershipId, options = {}) {
+  const result = await apiRequest(
+    `/api/v1/organization/members/${encodeURIComponent(membershipId)}`,
+    {
+      ...options,
+      method: 'DELETE',
+    },
+  );
+  return result.data;
+}

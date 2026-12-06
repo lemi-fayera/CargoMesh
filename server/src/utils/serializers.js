@@ -1,3 +1,5 @@
+import { ROLE_LABELS } from '../constants/roles.js';
+
 export function toSafeUser(user) {
   if (!user) {
     return null;
@@ -18,12 +20,28 @@ export function toSafeOrganization(organization) {
     return null;
   }
 
+  const rawCreator = organization.createdBy;
+  const isPopulatedCreator =
+    rawCreator && typeof rawCreator === 'object' && rawCreator._id && rawCreator.fullName;
+
   return {
     id: String(organization._id),
     name: organization.name,
     slug: organization.slug,
     status: organization.status,
+    createdById: isPopulatedCreator
+      ? String(rawCreator._id)
+      : rawCreator
+        ? String(rawCreator)
+        : null,
+    createdBy: isPopulatedCreator
+      ? {
+          id: String(rawCreator._id),
+          fullName: rawCreator.fullName,
+        }
+      : null,
     createdAt: organization.createdAt,
+    updatedAt: organization.updatedAt,
   };
 }
 
@@ -539,5 +557,47 @@ export function toSafeNotification(notification) {
     readAt: notification.readAt || null,
     isRead: Boolean(notification.readAt),
     createdAt: notification.createdAt,
+  };
+}
+
+export function toSafeOrganizationMember(membership) {
+  if (!membership) {
+    return null;
+  }
+
+  const rawUser = membership.user;
+  const isPopulatedUser = rawUser && typeof rawUser === 'object' && rawUser._id;
+  const rawInvitedBy = membership.invitedBy;
+  const isPopulatedInvitedBy =
+    rawInvitedBy && typeof rawInvitedBy === 'object' && rawInvitedBy._id && rawInvitedBy.fullName;
+
+  return {
+    id: String(membership._id),
+    organizationId:
+      membership.organization &&
+      typeof membership.organization === 'object' &&
+      membership.organization._id
+        ? String(membership.organization._id)
+        : String(membership.organization),
+    userId: isPopulatedUser ? String(rawUser._id) : rawUser ? String(rawUser) : null,
+    user: isPopulatedUser
+      ? {
+          id: String(rawUser._id),
+          fullName: rawUser.fullName,
+          email: rawUser.email,
+          accountStatus: rawUser.accountStatus,
+        }
+      : null,
+    role: membership.role,
+    roleLabel: ROLE_LABELS[membership.role] || membership.role,
+    status: membership.status,
+    invitedBy: isPopulatedInvitedBy
+      ? {
+          id: String(rawInvitedBy._id),
+          fullName: rawInvitedBy.fullName,
+        }
+      : null,
+    createdAt: membership.createdAt,
+    updatedAt: membership.updatedAt,
   };
 }

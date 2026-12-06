@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  addOrganizationMember,
   ApiError,
   apiRequest,
   clearCsrfToken,
@@ -17,6 +18,8 @@ import {
   fetchDrivers,
   fetchHealthStatus,
   fetchNotifications,
+  fetchOrganizationMembers,
+  fetchOrganizationSettings,
   fetchProviderDrivers,
   fetchProviderVehicles,
   fetchQuotation,
@@ -37,10 +40,13 @@ import {
   markNotificationRead,
   markShipmentInTransit,
   rejectQuotation,
+  removeOrganizationMember,
   selectQuotation,
   setCsrfToken,
   submitQuotation,
   updateDriverStatus,
+  updateOrganizationMemberRole,
+  updateOrganizationSettings,
   updateQuotation,
   updateShipmentStatus,
   updateTransportProviderStatus,
@@ -780,5 +786,51 @@ describe('api service', () => {
     expect(fetchMock.mock.calls[3][0]).toBe('http://localhost:5000/api/v1/notifications/read-all');
     expect(fetchMock.mock.calls[3][1].method).toBe('PATCH');
     expect(fetchMock.mock.calls[3][1].headers['X-CSRF-Token']).toBe('notif-csrf-token');
+  });
+
+  it('calls organization settings and team member endpoints with CSRF protection', async () => {
+    setCsrfToken('org-csrf-token');
+    const jsonOk = (body, status = 200) => ({
+      ok: true,
+      status,
+      headers: { get: () => 'application/json' },
+      json: async () => body,
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonOk({ organization: { id: 'o1', name: 'Awash Freight' } }))
+      .mockResolvedValueOnce(jsonOk({ organization: { id: 'o1', name: 'Awash Logistics' } }))
+      .mockResolvedValueOnce(jsonOk({ members: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } }))
+      .mockResolvedValueOnce(jsonOk({ member: { id: 'm2', role: 'dispatcher' } }, 201))
+      .mockResolvedValueOnce(jsonOk({ member: { id: 'm2', role: 'operations_manager' } }))
+      .mockResolvedValueOnce(jsonOk({ member: { id: 'm2', status: 'suspended' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const opts = { baseUrl: 'http://localhost:5000' };
+
+    await fetchOrganizationSettings(opts);
+    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:5000/api/v1/organization');
+
+    await updateOrganizationSettings({ name: 'Awash Logistics' }, opts);
+    expect(fetchMock.mock.calls[1][0]).toBe('http://localhost:5000/api/v1/organization');
+    expect(fetchMock.mock.calls[1][1].method).toBe('PATCH');
+    expect(fetchMock.mock.calls[1][1].headers['X-CSRF-Token']).toBe('org-csrf-token');
+
+    await fetchOrganizationMembers({ search: 'abebe', role: 'dispatcher', page: 2, limit: 10 }, opts);
+    expect(fetchMock.mock.calls[2][0]).toBe(
+      'http://localhost:5000/api/v1/organization/members?search=abebe&role=dispatcher&page=2&limit=10',
+    );
+
+    await addOrganizationMember({ email: 'new@example.com', role: 'dispatcher' }, opts);
+    expect(fetchMock.mock.calls[3][0]).toBe('http://localhost:5000/api/v1/organization/members');
+    expect(fetchMock.mock.calls[3][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[3][1].headers['X-CSRF-Token']).toBe('org-csrf-token');
+
+    await updateOrganizationMemberRole('m2', { role: 'operations_manager' }, opts);
+    expect(fetchMock.mock.calls[4][0]).toBe('http://localhost:5000/api/v1/organization/members/m2');
+    expect(fetchMock.mock.calls[4][1].method).toBe('PATCH');
+
+    await removeOrganizationMember('m2', opts);
+    expect(fetchMock.mock.calls[5][0]).toBe('http://localhost:5000/api/v1/organization/members/m2');
+    expect(fetchMock.mock.calls[5][1].method).toBe('DELETE');
   });
 });

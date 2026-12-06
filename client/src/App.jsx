@@ -9,6 +9,7 @@ import { VehiclesPage } from './pages/VehiclesPage.jsx';
 import { DriversPage } from './pages/DriversPage.jsx';
 import { ShipmentsPage } from './pages/ShipmentsPage.jsx';
 import { AssignmentsPage } from './pages/AssignmentsPage.jsx';
+import { OrganizationSettingsPage } from './pages/OrganizationSettingsPage.jsx';
 
 export default function App() {
   return (
@@ -27,6 +28,7 @@ export default function App() {
           <Route path="/drivers" element={<DriversPage />} />
           <Route path="/shipments" element={<ShipmentsPage />} />
           <Route path="/assignments" element={<AssignmentsPage />} />
+          <Route path="/organization" element={<OrganizationSettingsPage />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
