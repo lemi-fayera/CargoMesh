@@ -2735,3 +2735,66 @@ export function validateListDocumentsQuery(query) {
     limit,
   };
 }
+
+export function validateNotificationId(notificationId) {
+  if (typeof notificationId !== 'string' || !mongoose.isValidObjectId(notificationId.trim())) {
+    throw new AppError('Notification ID must be a valid identifier.', {
+      statusCode: 400,
+      code: 'INVALID_NOTIFICATION_ID',
+    });
+  }
+  return notificationId.trim();
+}
+
+export function validateListNotificationsQuery(query) {
+  const source = query && typeof query === 'object' ? query : {};
+  const details = [];
+
+  let unreadOnly = false;
+  if (source.unreadOnly !== undefined && source.unreadOnly !== '') {
+    if (source.unreadOnly === true || source.unreadOnly === 'true') {
+      unreadOnly = true;
+    } else if (source.unreadOnly === false || source.unreadOnly === 'false') {
+      unreadOnly = false;
+    } else {
+      details.push({
+        field: 'unreadOnly',
+        message: 'unreadOnly must be either "true" or "false".',
+      });
+    }
+  }
+
+  let page = 1;
+  if (source.page !== undefined && source.page !== '') {
+    const parsedPage = Number(source.page);
+    if (!Number.isInteger(parsedPage) || parsedPage < 1 || parsedPage > 10000) {
+      details.push({ field: 'page', message: 'Page must be an integer between 1 and 10000.' });
+    } else {
+      page = parsedPage;
+    }
+  }
+
+  let limit = 10;
+  if (source.limit !== undefined && source.limit !== '') {
+    const parsedLimit = Number(source.limit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+      details.push({ field: 'limit', message: 'Limit must be an integer between 1 and 50.' });
+    } else {
+      limit = parsedLimit;
+    }
+  }
+
+  if (details.length > 0) {
+    throw new AppError('Invalid notification query parameters.', {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details,
+    });
+  }
+
+  return {
+    unreadOnly,
+    page,
+    limit,
+  };
+}

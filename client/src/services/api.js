@@ -982,3 +982,55 @@ export async function fetchDashboardOverview(options = {}) {
   });
   return result.data;
 }
+
+export async function fetchNotifications(
+  { unreadOnly = false, page = 1, limit = 10 } = {},
+  options = {},
+) {
+  const params = new URLSearchParams();
+  if (unreadOnly) {
+    params.set('unreadOnly', 'true');
+  }
+  if (page) {
+    params.set('page', String(page));
+  }
+  if (limit) {
+    params.set('limit', String(limit));
+  }
+  const qs = params.toString();
+  const suffix = qs ? `?${qs}` : '';
+  const result = await apiRequest(`/api/v1/notifications${suffix}`, {
+    ...options,
+    method: 'GET',
+  });
+  return result.data;
+}
+
+export async function fetchUnreadNotificationCount(options = {}) {
+  const result = await apiRequest('/api/v1/notifications/unread-count', {
+    ...options,
+    method: 'GET',
+  });
+  return result.data;
+}
+
+export async function markNotificationRead(notificationId, options = {}) {
+  const result = await apiRequest(
+    `/api/v1/notifications/${encodeURIComponent(notificationId)}/read`,
+    {
+      ...options,
+      method: 'PATCH',
+      body: {},
+    },
+  );
+  return result.data;
+}
+
+export async function markAllNotificationsRead(options = {}) {
+  const result = await apiRequest('/api/v1/notifications/read-all', {
+    ...options,
+    method: 'PATCH',
+    body: {},
+  });
+  return result.data;
+}

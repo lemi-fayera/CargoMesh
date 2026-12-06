@@ -514,3 +514,30 @@ export function toSafeShipmentDocument(doc) {
     updatedAt: doc.updatedAt,
   };
 }
+
+export function toSafeNotification(notification) {
+  if (!notification) {
+    return null;
+  }
+
+  const relatedShipmentId = notification.relatedShipment
+    ? String(notification.relatedShipment)
+    : notification.resourceType === 'shipment'
+      ? String(notification.resourceId)
+      : null;
+
+  return {
+    id: String(notification._id),
+    organizationId: String(notification.organization),
+    recipientUserId: String(notification.recipientUser),
+    type: notification.type,
+    title: notification.title,
+    message: notification.message,
+    resourceType: notification.resourceType,
+    resourceId: String(notification.resourceId),
+    shipmentId: relatedShipmentId,
+    readAt: notification.readAt || null,
+    isRead: Boolean(notification.readAt),
+    createdAt: notification.createdAt,
+  };
+}

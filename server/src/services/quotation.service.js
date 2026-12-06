@@ -11,6 +11,7 @@ import {
   validateShipmentId,
   validateUpdateQuotationInput,
 } from '../utils/validation.js';
+import { createNotificationsForEvent } from './notification.service.js';
 import { scopeQueryToOrganization } from './organization.service.js';
 import { getShipmentById } from './shipment.service.js';
 import { requireActiveTransportProvider } from './transportProvider.service.js';
@@ -504,6 +505,18 @@ export async function selectQuotation({ organizationId, userId, quotationId, inp
     });
   }
 
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'quotation_selected',
+    title: `Quotation Selected: ${updated.shipment?.shipmentNumber || 'Shipment'}`,
+    message: `Quotation from ${updated.transportProvider?.name || 'carrier'} was selected for ${updated.shipment?.shipmentNumber || 'shipment'}.`,
+    resourceType: 'quotation',
+    resourceId: updated._id,
+    relatedShipmentId: updated.shipment?._id || existing.shipment,
+    dedupeKey: `quotation_selected:${String(updated._id)}`,
+  });
+
   return toSafeQuotation(updated, now);
 }
 
@@ -576,6 +589,18 @@ export async function rejectQuotation({ organizationId, userId, quotationId, inp
       code: 'INVALID_QUOTATION_TRANSITION',
     });
   }
+
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'quotation_rejected',
+    title: `Quotation Rejected: ${updated.shipment?.shipmentNumber || 'Shipment'}`,
+    message: `Quotation from ${updated.transportProvider?.name || 'carrier'} was rejected for ${updated.shipment?.shipmentNumber || 'shipment'}.`,
+    resourceType: 'quotation',
+    resourceId: updated._id,
+    relatedShipmentId: updated.shipment?._id || existing.shipment,
+    dedupeKey: `quotation_rejected:${String(updated._id)}`,
+  });
 
   return toSafeQuotation(updated, now);
 }

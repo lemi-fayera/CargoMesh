@@ -1120,4 +1120,82 @@ describe('ShipmentsPage', () => {
     });
     expect(screen.queryByRole('button', { name: 'Upload Document' })).not.toBeInTheDocument();
   });
+
+  it('scrolls to quotations heading after cold deep-link navigation once shipment DOM is rendered', async () => {
+    mockAuthenticatedUser('organization_owner');
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    let scrolledElementId = null;
+    const scrollIntoViewMock = vi.fn(function onScrollIntoView() {
+      scrolledElementId = this?.id || null;
+    });
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      const targetShipment = {
+        id: 's-cold-1',
+        shipmentNumber: 'SHP-COLD-1',
+        description: 'Cold Deep Link Cargo',
+        cargoType: 'general_freight',
+        weightKg: 3500,
+        status: 'pending',
+        origin: { address: 'Hub A', city: 'Addis Ababa', region: '' },
+        destination: { address: 'Hub B', city: 'Modjo', region: '' },
+        pickupDate: '2099-01-10',
+        expectedDeliveryDate: '2099-01-12',
+      };
+
+      let resolveShipmentDetail;
+      vi.spyOn(api, 'fetchTransportProviders').mockResolvedValue({ providers: [] });
+      vi.spyOn(api, 'fetchShipments').mockResolvedValue({
+        shipments: [targetShipment],
+        pagination: { page: 1, limit: 10, total: 1, totalPages: 1, hasNextPage: false, hasPreviousPage: false },
+      });
+      const fetchShipmentSpy = vi.spyOn(api, 'fetchShipment').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveShipmentDetail = resolve;
+          }),
+      );
+      vi.spyOn(api, 'fetchShipmentAssignments').mockResolvedValue({ assignments: [] });
+      vi.spyOn(api, 'fetchShipmentEvents').mockResolvedValue({ events: [] });
+      vi.spyOn(api, 'fetchShipmentQuotations').mockResolvedValue({
+        quotations: [
+          {
+            id: 'q-cold-1',
+            shipmentId: 's-cold-1',
+            transportProviderId: 'p1',
+            transportProvider: { id: 'p1', name: 'Awash Freight', status: 'active' },
+            quotedAmount: 120000,
+            currency: 'ETB',
+            estimatedTransitDays: 2,
+            validUntil: '2099-02-01',
+            status: 'submitted',
+          },
+        ],
+      });
+      vi.spyOn(api, 'fetchShipmentDocuments').mockResolvedValue({ documents: [] });
+
+      render(
+        <MemoryRouter initialEntries={['/shipments?shipmentId=s-cold-1&quotationId=q-cold-1']}>
+          <App />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(fetchShipmentSpy).toHaveBeenCalledWith('s-cold-1');
+      });
+      expect(screen.queryByRole('heading', { name: /Transport Quotations/i })).not.toBeInTheDocument();
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
+
+      resolveShipmentDetail({ shipment: targetShipment });
+
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: 'Transport Quotations (1)' })).toBeInTheDocument();
+        expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+      });
+      expect(scrolledElementId).toBe('shipment-quotations-heading');
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });

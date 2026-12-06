@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { NotificationBell } from './notifications/NotificationBell.jsx';
 
 export function Layout({ children }) {
   const { status, user, organization, logout } = useAuth();
@@ -119,6 +120,7 @@ export function Layout({ children }) {
           <div className="flex items-center gap-3">
             {status === 'authenticated' && user ? (
               <>
+                <NotificationBell />
                 <div className="hidden text-right sm:block">
                   <p className="text-xs font-medium text-slate-900">{user.fullName}</p>
                   <p className="text-xs text-slate-500">{organization?.name}</p>

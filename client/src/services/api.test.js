@@ -16,6 +16,7 @@ import {
   fetchDashboardOverview,
   fetchDrivers,
   fetchHealthStatus,
+  fetchNotifications,
   fetchProviderDrivers,
   fetchProviderVehicles,
   fetchQuotation,
@@ -26,11 +27,14 @@ import {
   fetchAssignments,
   fetchShipments,
   fetchTransportProviders,
+  fetchUnreadNotificationCount,
   fetchVehicles,
   getApiBaseUrl,
   getCsrfToken,
   loginAccount,
   logoutAccount,
+  markAllNotificationsRead,
+  markNotificationRead,
   markShipmentInTransit,
   rejectQuotation,
   selectQuotation,
@@ -738,5 +742,43 @@ describe('api service', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:5000/api/v1/dashboard/overview');
     expect(fetchMock.mock.calls[0][1].credentials).toBe('include');
     expect(data).toEqual(overviewPayload);
+  });
+
+  it('calls notification listing, unread count, single read, and mark-all-read endpoints with CSRF', async () => {
+    setCsrfToken('notif-csrf-token');
+    const jsonOk = (body) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => body,
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonOk({ notifications: [], unreadCount: 2, pagination: { page: 1, limit: 10, total: 0, totalPages: 1 } }))
+      .mockResolvedValueOnce(jsonOk({ unreadCount: 2 }))
+      .mockResolvedValueOnce(jsonOk({ notification: { id: 'n1', isRead: true } }))
+      .mockResolvedValueOnce(jsonOk({ updatedCount: 2, unreadCount: 0 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const opts = { baseUrl: 'http://localhost:5000' };
+
+    await fetchNotifications({ unreadOnly: true, page: 2, limit: 15 }, opts);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://localhost:5000/api/v1/notifications?unreadOnly=true&page=2&limit=15',
+    );
+
+    await fetchUnreadNotificationCount(opts);
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      'http://localhost:5000/api/v1/notifications/unread-count',
+    );
+
+    await markNotificationRead('n1', opts);
+    expect(fetchMock.mock.calls[2][0]).toBe('http://localhost:5000/api/v1/notifications/n1/read');
+    expect(fetchMock.mock.calls[2][1].method).toBe('PATCH');
+    expect(fetchMock.mock.calls[2][1].headers['X-CSRF-Token']).toBe('notif-csrf-token');
+
+    await markAllNotificationsRead(opts);
+    expect(fetchMock.mock.calls[3][0]).toBe('http://localhost:5000/api/v1/notifications/read-all');
+    expect(fetchMock.mock.calls[3][1].method).toBe('PATCH');
+    expect(fetchMock.mock.calls[3][1].headers['X-CSRF-Token']).toBe('notif-csrf-token');
   });
 });

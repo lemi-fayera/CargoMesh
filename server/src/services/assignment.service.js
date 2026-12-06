@@ -11,6 +11,7 @@ import {
   validateListAssignmentsQuery,
 } from '../utils/validation.js';
 import { requireAssignableDriver } from './driver.service.js';
+import { createNotificationsForEvent } from './notification.service.js';
 import { scopeQueryToOrganization } from './organization.service.js';
 import { getShipmentById } from './shipment.service.js';
 import { appendShipmentEvent } from './shipmentEvent.service.js';
@@ -183,6 +184,7 @@ export async function createAssignment({ organizationId, userId, input }) {
 
   let created = null;
   let shipmentAssigned = false;
+  let assignmentCreatedEvent = null;
   const assignedAt = new Date();
   try {
     created = await ShipmentAssignment.create({
@@ -222,7 +224,7 @@ export async function createAssignment({ organizationId, userId, input }) {
     }
     shipmentAssigned = true;
 
-    await appendShipmentEvent({
+    assignmentCreatedEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: shipment.id,
       assignmentId: created._id,
@@ -267,6 +269,18 @@ export async function createAssignment({ organizationId, userId, input }) {
   )
     .populate(ASSIGNMENT_POPULATE)
     .lean();
+
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'assignment_created',
+    title: `Assignment Created: ${shipment.shipmentNumber}`,
+    message: `Shipment ${shipment.shipmentNumber} assigned to ${provider.name} (Vehicle ${vehicle.registrationNumber}).`,
+    resourceType: 'shipment',
+    resourceId: shipment.id,
+    relatedShipmentId: shipment.id,
+    dedupeKey: `assignment_created:event:${assignmentCreatedEvent.id}`,
+  });
 
   return toSafeAssignment(populated);
 }
@@ -438,6 +452,7 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
 
   // Return shipment assigned -> pending; roll back assignment if shipment moved concurrently.
   let updatedShipment = null;
+  let assignmentCancelledEvent = null;
   try {
     updatedShipment = await Shipment.findOneAndUpdate(
       scopeQueryToOrganization({ _id: linkedShipment._id, status: 'assigned' }, organizationId),
@@ -460,7 +475,7 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
       );
     }
 
-    await appendShipmentEvent({
+    assignmentCancelledEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: linkedShipment._id,
       assignmentId: updatedAssignment._id,
@@ -509,6 +524,18 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
   )
     .populate(ASSIGNMENT_POPULATE)
     .lean();
+
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'assignment_cancelled',
+    title: `Assignment Cancelled: ${linkedShipment.shipmentNumber}`,
+    message: `Transport assignment for shipment ${linkedShipment.shipmentNumber} was cancelled; shipment returned to pending.`,
+    resourceType: 'shipment',
+    resourceId: linkedShipment._id,
+    relatedShipmentId: linkedShipment._id,
+    dedupeKey: `assignment_cancelled:event:${assignmentCancelledEvent.id}`,
+  });
 
   return toSafeAssignment(populated);
 }

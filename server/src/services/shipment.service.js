@@ -16,6 +16,7 @@ import {
   validateUpdateShipmentInput,
 } from '../utils/validation.js';
 import { requireAssignableDriver } from './driver.service.js';
+import { createNotificationsForEvent } from './notification.service.js';
 import { scopeQueryToOrganization } from './organization.service.js';
 import { appendShipmentEvent, listShipmentEvents } from './shipmentEvent.service.js';
 import { requireActiveTransportProvider } from './transportProvider.service.js';
@@ -385,8 +386,9 @@ export async function updateShipmentStatus({ organizationId, userId, shipmentId,
     );
   }
 
+  let recordedEvent = null;
   try {
-    await appendShipmentEvent({
+    recordedEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: updated._id,
       eventType: nextStatus === 'pending' ? 'shipment_submitted' : 'shipment_cancelled',
@@ -410,6 +412,20 @@ export async function updateShipmentStatus({ organizationId, userId, shipmentId,
       },
     );
     throw eventError;
+  }
+
+  if (nextStatus === 'pending') {
+    await createNotificationsForEvent({
+      organizationId,
+      actorUserId: userId,
+      type: 'shipment_submitted',
+      title: `Shipment ${updated.shipmentNumber} Submitted`,
+      message: `Shipment ${updated.shipmentNumber} (${updated.origin?.city} to ${updated.destination?.city}) is pending assignment.`,
+      resourceType: 'shipment',
+      resourceId: updated._id,
+      relatedShipmentId: updated._id,
+      dedupeKey: `shipment_submitted:event:${recordedEvent.id}`,
+    });
   }
 
   return toSafeShipment(updated);
@@ -515,8 +531,9 @@ export async function confirmShipmentPickup({ organizationId, userId, shipmentId
     });
   }
 
+  let pickupEvent = null;
   try {
-    await appendShipmentEvent({
+    pickupEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: updated._id,
       assignmentId: activeAssignment._id,
@@ -546,6 +563,18 @@ export async function confirmShipmentPickup({ organizationId, userId, shipmentId
     );
     throw eventError;
   }
+
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'pickup_confirmed',
+    title: `Pickup Confirmed: ${updated.shipmentNumber}`,
+    message: `Cargo pickup confirmed for shipment ${updated.shipmentNumber} (Vehicle ${vehicle.registrationNumber}).`,
+    resourceType: 'shipment',
+    resourceId: updated._id,
+    relatedShipmentId: updated._id,
+    dedupeKey: `pickup_confirmed:event:${pickupEvent.id}`,
+  });
 
   return toSafeShipment(updated);
 }
@@ -631,8 +660,9 @@ export async function markShipmentInTransit({ organizationId, userId, shipmentId
     });
   }
 
+  let inTransitEvent = null;
   try {
-    await appendShipmentEvent({
+    inTransitEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: updated._id,
       assignmentId: activeAssignment._id,
@@ -657,6 +687,18 @@ export async function markShipmentInTransit({ organizationId, userId, shipmentId
     );
     throw eventError;
   }
+
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'in_transit_marked',
+    title: `In Transit: ${updated.shipmentNumber}`,
+    message: `Shipment ${updated.shipmentNumber} is now in transit from ${updated.origin?.city} to ${updated.destination?.city}.`,
+    resourceType: 'shipment',
+    resourceId: updated._id,
+    relatedShipmentId: updated._id,
+    dedupeKey: `in_transit_marked:event:${inTransitEvent.id}`,
+  });
 
   return toSafeShipment(updated);
 }
@@ -794,8 +836,9 @@ export async function confirmShipmentDelivery({ organizationId, userId, shipment
   }
 
   // Step 3: Append immutable delivery event; roll back Assignment and Shipment if logging fails.
+  let deliveryEvent = null;
   try {
-    await appendShipmentEvent({
+    deliveryEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: updatedShipment._id,
       assignmentId: completedAssignment._id,
@@ -842,6 +885,18 @@ export async function confirmShipmentDelivery({ organizationId, userId, shipment
     organizationId,
     vehicleId: activeAssignment.vehicle,
     userId,
+  });
+
+  await createNotificationsForEvent({
+    organizationId,
+    actorUserId: userId,
+    type: 'delivery_confirmed',
+    title: `Delivered: ${updatedShipment.shipmentNumber}`,
+    message: `Delivery confirmed for shipment ${updatedShipment.shipmentNumber} at ${updatedShipment.destination?.city}.`,
+    resourceType: 'shipment',
+    resourceId: updatedShipment._id,
+    relatedShipmentId: updatedShipment._id,
+    dedupeKey: `delivery_confirmed:event:${deliveryEvent.id}`,
   });
 
   return toSafeShipment(updatedShipment);

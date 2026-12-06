@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
@@ -49,6 +49,7 @@ export function ShipmentsPage() {
   const { membership, organization } = useAuth();
   const [searchParams] = useSearchParams();
   const requestedShipmentId = searchParams.get('shipmentId');
+  const requestedQuotationId = searchParams.get('quotationId');
   const canManage = MANAGE_ROLES.has(membership?.role);
 
   const [searchInput, setSearchInput] = useState('');
@@ -171,21 +172,58 @@ export function ShipmentsPage() {
     return () => controller.abort();
   }, []);
 
+  const pendingDeepLinkLoadRef = useRef(false);
+  const lastScrolledTargetRef = useRef(null);
+
   useEffect(() => {
     if (!requestedShipmentId) {
-      return;
+      pendingDeepLinkLoadRef.current = false;
+      return undefined;
     }
+    let isCancelled = false;
+    pendingDeepLinkLoadRef.current = true;
     setIsDetailLoading(true);
     loadSelectedShipmentContext(requestedShipmentId)
       .catch((error) => {
-        setActionError(error?.message || 'Unable to load requested shipment details.');
+        if (!isCancelled) {
+          setActionError(error?.message || 'Unable to load requested shipment details.');
+        }
       })
       .finally(() => {
-        setIsDetailLoading(false);
+        if (!isCancelled) {
+          pendingDeepLinkLoadRef.current = false;
+          setIsDetailLoading(false);
+        }
       });
+    return () => {
+      isCancelled = true;
+    };
     // Only auto-open on URL shipmentId change cleanly without overriding manual user selections
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedShipmentId]);
+
+  useEffect(() => {
+    if (!requestedShipmentId || !requestedQuotationId) {
+      lastScrolledTargetRef.current = null;
+      return;
+    }
+    if (
+      pendingDeepLinkLoadRef.current ||
+      isDetailLoading ||
+      selectedShipment?.id !== requestedShipmentId
+    ) {
+      return;
+    }
+    const scrollKey = `${requestedShipmentId}:${requestedQuotationId}`;
+    if (lastScrolledTargetRef.current === scrollKey) {
+      return;
+    }
+    const quotationsHeading = document.getElementById('shipment-quotations-heading');
+    if (quotationsHeading) {
+      quotationsHeading.scrollIntoView?.();
+      lastScrolledTargetRef.current = scrollKey;
+    }
+  }, [requestedShipmentId, requestedQuotationId, isDetailLoading, selectedShipment?.id]);
 
   const loadShipmentQuotations = useCallback(async (shipmentId, filters) => {
     setIsLoadingQuotations(true);

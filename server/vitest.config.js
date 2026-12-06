@@ -2,6 +2,6 @@ export default {
   test: {
     environment: 'node',
     clearMocks: true,
-    maxWorkers: 2,
+    maxWorkers: 1,
   },
 };

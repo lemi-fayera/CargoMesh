@@ -8,6 +8,7 @@ import assignmentRouter from './assignment.routes.js';
 import dashboardRouter from './dashboard.routes.js';
 import documentRouter from './document.routes.js';
 import driverRouter from './driver.routes.js';
+import notificationRouter from './notification.routes.js';
 import quotationRouter from './quotation.routes.js';
 import shipmentRouter from './shipment.routes.js';
 
@@ -32,6 +33,7 @@ export function createApiV1Router({
   apiV1Router.use('/quotations', quotationRouter);
   apiV1Router.use('/documents', documentRouter);
   apiV1Router.use('/dashboard', dashboardRouter);
+  apiV1Router.use('/notifications', notificationRouter);
 
   return apiV1Router;
 }
