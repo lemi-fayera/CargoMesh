@@ -348,17 +348,17 @@ export async function requireAssignableVehicle({
 
 /**
  * Safely restore vehicle availability ONLY if the vehicle remains operational
- * and no active shipment assignment references it.
+ * and no active shipment assignment references it (verified before and after update).
  */
 export async function releaseVehicleIfSafe({ organizationId, vehicleId, userId }) {
-  const hasOtherActiveAssignment = await ShipmentAssignment.exists(
+  const hasActiveBefore = await ShipmentAssignment.exists(
     scopeQueryToOrganization({ vehicle: vehicleId, status: 'active' }, organizationId),
   );
-  if (hasOtherActiveAssignment) {
+  if (hasActiveBefore) {
     return null;
   }
 
-  return Vehicle.findOneAndUpdate(
+  const released = await Vehicle.findOneAndUpdate(
     scopeQueryToOrganization(
       {
         _id: vehicleId,
@@ -375,4 +375,34 @@ export async function releaseVehicleIfSafe({ organizationId, vehicleId, userId }
     },
     { returnDocument: 'after' },
   ).lean();
+
+  if (!released) {
+    return null;
+  }
+
+  // Re-verify no active assignment claimed this vehicle concurrently; if so, restore unavailable.
+  const hasActiveAfter = await ShipmentAssignment.exists(
+    scopeQueryToOrganization({ vehicle: vehicleId, status: 'active' }, organizationId),
+  );
+  if (hasActiveAfter) {
+    await Vehicle.findOneAndUpdate(
+      scopeQueryToOrganization(
+        {
+          _id: vehicleId,
+          operationalStatus: 'operational',
+          availabilityStatus: 'available',
+        },
+        organizationId,
+      ),
+      {
+        $set: {
+          availabilityStatus: 'unavailable',
+          updatedBy: userId,
+        },
+      },
+    );
+    return null;
+  }
+
+  return released;
 }

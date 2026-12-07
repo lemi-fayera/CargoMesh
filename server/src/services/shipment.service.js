@@ -386,6 +386,46 @@ export async function updateShipmentStatus({ organizationId, userId, shipmentId,
     );
   }
 
+  if (nextStatus === 'cancelled') {
+    const [concurrentAssignment, concurrentQuotation] = await Promise.all([
+      ShipmentAssignment.exists(
+        scopeQueryToOrganization({ shipment: validId, status: 'active' }, organizationId),
+      ),
+      TransportQuotation.exists(
+        scopeQueryToOrganization({ shipment: validId, status: 'selected' }, organizationId),
+      ),
+    ]);
+
+    if (concurrentAssignment || concurrentQuotation) {
+      await Shipment.findOneAndUpdate(
+        scopeQueryToOrganization({ _id: updated._id, status: 'cancelled' }, organizationId),
+        {
+          $set: {
+            status: existing.status,
+            updatedBy: userId,
+          },
+        },
+      ).catch((err) => {
+        console.error(`[shipment-rollback] Failed to revert concurrent cancellation: ${err.message}`);
+      });
+
+      if (concurrentAssignment) {
+        throw new AppError(
+          'Cannot cancel a shipment that has an active transport assignment. Cancel the assignment first.',
+          {
+            statusCode: 409,
+            code: 'SHIPMENT_HAS_ACTIVE_ASSIGNMENT',
+          },
+        );
+      }
+
+      throw new AppError('Cannot cancel a shipment while a transport quotation is selected.', {
+        statusCode: 409,
+        code: 'SHIPMENT_HAS_SELECTED_QUOTATION',
+      });
+    }
+  }
+
   let recordedEvent = null;
   try {
     recordedEvent = await appendShipmentEvent({
@@ -410,7 +450,9 @@ export async function updateShipmentStatus({ organizationId, userId, shipmentId,
           updatedBy: userId,
         },
       },
-    );
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to restore shipment status: ${err.message}`);
+    });
     throw eventError;
   }
 
@@ -531,6 +573,28 @@ export async function confirmShipmentPickup({ organizationId, userId, shipmentId
     });
   }
 
+  const assignmentStillActive = await ShipmentAssignment.exists(
+    scopeQueryToOrganization({ _id: activeAssignment._id, status: 'active' }, organizationId),
+  );
+  if (!assignmentStillActive) {
+    await Shipment.findOneAndUpdate(
+      scopeQueryToOrganization({ _id: updated._id, status: 'picked_up' }, organizationId),
+      {
+        $set: {
+          status: 'assigned',
+          pickupConfirmedAt: existing.pickupConfirmedAt || null,
+          updatedBy: userId,
+        },
+      },
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to revert pickup after assignment change: ${err.message}`);
+    });
+    throw new AppError('An active transport assignment is required to confirm pickup.', {
+      statusCode: 409,
+      code: 'ACTIVE_ASSIGNMENT_REQUIRED',
+    });
+  }
+
   let pickupEvent = null;
   try {
     pickupEvent = await appendShipmentEvent({
@@ -560,7 +624,9 @@ export async function confirmShipmentPickup({ organizationId, userId, shipmentId
           updatedBy: userId,
         },
       },
-    );
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to revert pickup status: ${err.message}`);
+    });
     throw eventError;
   }
 
@@ -684,7 +750,9 @@ export async function markShipmentInTransit({ organizationId, userId, shipmentId
           updatedBy: userId,
         },
       },
-    );
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to revert in_transit status: ${err.message}`);
+    });
     throw eventError;
   }
 
@@ -831,7 +899,9 @@ export async function confirmShipmentDelivery({ organizationId, userId, shipment
           updatedBy: userId,
         },
       },
-    );
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to revert delivery after assignment conflict: ${err.message}`);
+    });
     throw assignmentError;
   }
 
@@ -863,7 +933,9 @@ export async function confirmShipmentDelivery({ organizationId, userId, shipment
           updatedBy: userId,
         },
       },
-    );
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to restore active assignment on delivery error: ${err.message}`);
+    });
     await Shipment.findOneAndUpdate(
       scopeQueryToOrganization({ _id: validId, status: 'delivered' }, organizationId),
       {
@@ -876,16 +948,25 @@ export async function confirmShipmentDelivery({ organizationId, userId, shipment
           updatedBy: userId,
         },
       },
-    );
+    ).catch((err) => {
+      console.error(`[shipment-rollback] Failed to revert delivered shipment on event error: ${err.message}`);
+    });
     throw eventError;
   }
 
   // Step 4: Safely release vehicle availability ONLY if operational & no other active assignment exists.
-  await releaseVehicleIfSafe({
-    organizationId,
-    vehicleId: activeAssignment.vehicle,
-    userId,
-  });
+  // Release errors are logged without failing an already-committed delivery and audit event.
+  try {
+    await releaseVehicleIfSafe({
+      organizationId,
+      vehicleId: activeAssignment.vehicle,
+      userId,
+    });
+  } catch (releaseError) {
+    console.error(
+      `[vehicle-release-error] Failed to release vehicle ${String(activeAssignment.vehicle)} after delivery confirmation: ${releaseError?.message || 'Unknown error'}`,
+    );
+  }
 
   await createNotificationsForEvent({
     organizationId,

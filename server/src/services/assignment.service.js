@@ -79,6 +79,122 @@ function mapAssignmentDuplicateError(error) {
   });
 }
 
+async function compensateAssignmentCreation({
+  organizationId,
+  assignmentId,
+  shipmentId,
+  shipmentUpdated,
+  vehicleId,
+  vehicleReserved,
+  vehicleClaimAttempted,
+  userId,
+}) {
+  let shipmentReverted = false;
+
+  if (shipmentUpdated) {
+    try {
+      const revertedShipment = await Shipment.findOneAndUpdate(
+        scopeQueryToOrganization({ _id: shipmentId, status: 'assigned' }, organizationId),
+        {
+          $set: {
+            status: 'pending',
+            updatedBy: userId,
+          },
+        },
+        { returnDocument: 'after' },
+      ).lean();
+
+      shipmentReverted = Boolean(revertedShipment);
+      if (!shipmentReverted) {
+        const currentShipment = await Shipment.findOne(
+          scopeQueryToOrganization({ _id: shipmentId }, organizationId),
+        )
+          .select('status')
+          .lean()
+          .catch(() => null);
+        console.error(
+          `[assignment-rollback] Preserving assignment ${String(assignmentId)} because shipment ${String(shipmentId)} is no longer in "assigned" status (current status: "${currentShipment?.status || 'unknown'}").`,
+        );
+      }
+    } catch (err) {
+      console.error(`[assignment-rollback] Failed to restore shipment status: ${err.message}`);
+    }
+  }
+
+  // Only delete the active assignment when this operation never moved the shipment to "assigned"
+  // or when this compensation atomically reverted its own "assigned" state back to "pending".
+  const safeToRemoveAssignment = Boolean(assignmentId) && (!shipmentUpdated || shipmentReverted);
+  let assignmentRemoved = false;
+
+  if (safeToRemoveAssignment) {
+    try {
+      const deleteResult = await ShipmentAssignment.deleteOne(
+        scopeQueryToOrganization({ _id: assignmentId, status: 'active' }, organizationId),
+      );
+      assignmentRemoved = deleteResult.deletedCount > 0;
+    } catch (err) {
+      console.error(`[assignment-rollback] Failed to remove partial assignment: ${err.message}`);
+    }
+  }
+
+  if (assignmentRemoved && (vehicleReserved || vehicleClaimAttempted)) {
+    await releaseVehicleIfSafe({ organizationId, vehicleId, userId }).catch((err) => {
+      console.error(`[assignment-rollback] Failed to release reserved vehicle: ${err.message}`);
+    });
+  }
+}
+
+async function compensateAssignmentCancellation({
+  organizationId,
+  assignmentId,
+  shipmentId,
+  shipmentUpdated,
+  assignmentUpdated,
+  userId,
+}) {
+  let shipmentIsAssigned = false;
+
+  if (shipmentUpdated) {
+    try {
+      const restoredShipment = await Shipment.findOneAndUpdate(
+        scopeQueryToOrganization({ _id: shipmentId, status: 'pending' }, organizationId),
+        {
+          $set: {
+            status: 'assigned',
+            updatedBy: userId,
+          },
+        },
+        { returnDocument: 'after' },
+      ).lean();
+      shipmentIsAssigned = Boolean(restoredShipment);
+    } catch (err) {
+      console.error(`[assignment-rollback] Failed to restore shipment to assigned: ${err.message}`);
+    }
+  } else {
+    shipmentIsAssigned = Boolean(
+      await Shipment.exists(
+        scopeQueryToOrganization({ _id: shipmentId, status: 'assigned' }, organizationId),
+      ).catch(() => false),
+    );
+  }
+
+  if (assignmentUpdated && shipmentIsAssigned) {
+    await ShipmentAssignment.findOneAndUpdate(
+      scopeQueryToOrganization({ _id: assignmentId, status: 'cancelled' }, organizationId),
+      {
+        $set: {
+          status: 'active',
+          cancelledAt: null,
+          cancellationReason: '',
+          updatedBy: userId,
+        },
+      },
+    ).catch((err) => {
+      console.error(`[assignment-rollback] Failed to restore active assignment: ${err.message}`);
+    });
+  }
+}
+
 /**
  * Assign an eligible pending shipment to an active transport provider,
  * operational/available vehicle, and active licensed driver in the same organization,
@@ -155,38 +271,14 @@ export async function createAssignment({ organizationId, userId, input }) {
     );
   }
 
-  // Atomically claim the vehicle as unavailable before creating the active assignment.
-  const reservedVehicle = await Vehicle.findOneAndUpdate(
-    scopeQueryToOrganization(
-      {
-        _id: vehicle.id,
-        transportProvider: provider.id,
-        operationalStatus: 'operational',
-        availabilityStatus: 'available',
-      },
-      organizationId,
-    ),
-    {
-      $set: {
-        availabilityStatus: 'unavailable',
-        updatedBy: userId,
-      },
-    },
-    { returnDocument: 'after' },
-  ).lean();
-
-  if (!reservedVehicle) {
-    throw new AppError('Vehicle is no longer operational and available for assignment.', {
-      statusCode: 409,
-      code: 'VEHICLE_NOT_ASSIGNABLE',
-    });
-  }
-
   let created = null;
-  let shipmentAssigned = false;
+  let vehicleClaimAttempted = false;
+  let vehicleReserved = false;
+  let shipmentUpdated = false;
   let assignmentCreatedEvent = null;
   const assignedAt = new Date();
   try {
+    // Step 1: Create active assignment first so partial unique indexes serialize shipment/vehicle/driver claims.
     created = await ShipmentAssignment.create({
       organization: organizationId,
       shipment: shipment.id,
@@ -200,7 +292,36 @@ export async function createAssignment({ organizationId, userId, input }) {
       updatedBy: userId,
     });
 
-    // Atomically transition pending -> assigned so cancelled or picked-up shipments cannot be overwritten.
+    // Step 2: Atomically claim operational/available vehicle after assignment uniqueness is locked.
+    vehicleClaimAttempted = true;
+    const reservedVehicle = await Vehicle.findOneAndUpdate(
+      scopeQueryToOrganization(
+        {
+          _id: vehicle.id,
+          transportProvider: provider.id,
+          operationalStatus: 'operational',
+          availabilityStatus: 'available',
+        },
+        organizationId,
+      ),
+      {
+        $set: {
+          availabilityStatus: 'unavailable',
+          updatedBy: userId,
+        },
+      },
+      { returnDocument: 'after' },
+    ).lean();
+
+    if (!reservedVehicle) {
+      throw new AppError('Vehicle is no longer operational and available for assignment.', {
+        statusCode: 409,
+        code: 'VEHICLE_NOT_ASSIGNABLE',
+      });
+    }
+    vehicleReserved = true;
+
+    // Step 3: Atomically transition pending -> assigned so cancelled or moved shipments cannot be overwritten.
     const updatedShipment = await Shipment.findOneAndUpdate(
       scopeQueryToOrganization({ _id: shipment.id, status: 'pending' }, organizationId),
       {
@@ -213,17 +334,14 @@ export async function createAssignment({ organizationId, userId, input }) {
     ).lean();
 
     if (!updatedShipment) {
-      await ShipmentAssignment.deleteOne(
-        scopeQueryToOrganization({ _id: created._id }, organizationId),
-      );
-      await releaseVehicleIfSafe({ organizationId, vehicleId: vehicle.id, userId });
       throw new AppError('Shipment is no longer pending and cannot be assigned.', {
         statusCode: 409,
         code: 'SHIPMENT_NOT_PENDING',
       });
     }
-    shipmentAssigned = true;
+    shipmentUpdated = true;
 
+    // Step 4: Append assignment_created operational audit event.
     assignmentCreatedEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: shipment.id,
@@ -241,23 +359,16 @@ export async function createAssignment({ organizationId, userId, input }) {
       recordedBy: userId,
     });
   } catch (error) {
-    if (shipmentAssigned) {
-      await Shipment.findOneAndUpdate(
-        scopeQueryToOrganization({ _id: shipment.id, status: 'assigned' }, organizationId),
-        {
-          $set: {
-            status: 'pending',
-            updatedBy: userId,
-          },
-        },
-      );
-    }
-    if (created?._id) {
-      await ShipmentAssignment.deleteOne(
-        scopeQueryToOrganization({ _id: created._id }, organizationId),
-      );
-    }
-    await releaseVehicleIfSafe({ organizationId, vehicleId: vehicle.id, userId });
+    await compensateAssignmentCreation({
+      organizationId,
+      assignmentId: created?._id,
+      shipmentId: shipment.id,
+      shipmentUpdated,
+      vehicleId: vehicle.id,
+      vehicleReserved,
+      vehicleClaimAttempted,
+      userId,
+    });
     if (isDuplicateKeyError(error)) {
       throw mapAssignmentDuplicateError(error);
     }
@@ -427,33 +538,12 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
   }
 
   const cancelledAt = new Date();
-  const updatedAssignment = await ShipmentAssignment.findOneAndUpdate(
-    scopeQueryToOrganization({ _id: validId, status: 'active' }, organizationId),
-    {
-      $set: {
-        status: 'cancelled',
-        cancelledAt,
-        cancellationReason,
-        updatedBy: userId,
-      },
-    },
-    {
-      returnDocument: 'after',
-      runValidators: true,
-    },
-  ).lean();
-
-  if (!updatedAssignment) {
-    throw new AppError('Assignment could not be cancelled due to a concurrent update.', {
-      statusCode: 409,
-      code: 'ASSIGNMENT_ALREADY_CANCELLED',
-    });
-  }
-
-  // Return shipment assigned -> pending; roll back assignment if shipment moved concurrently.
   let updatedShipment = null;
+  let updatedAssignment = null;
   let assignmentCancelledEvent = null;
+
   try {
+    // Step 1: Atomically claim shipment assigned -> pending so pickup & cancel cannot both win.
     updatedShipment = await Shipment.findOneAndUpdate(
       scopeQueryToOrganization({ _id: linkedShipment._id, status: 'assigned' }, organizationId),
       {
@@ -466,6 +556,17 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
     ).lean();
 
     if (!updatedShipment) {
+      const latestAssignment = await ShipmentAssignment.findOne(
+        scopeQueryToOrganization({ _id: validId }, organizationId),
+      )
+        .select('status')
+        .lean();
+      if (latestAssignment?.status === 'cancelled') {
+        throw new AppError('Assignment is already cancelled.', {
+          statusCode: 409,
+          code: 'ASSIGNMENT_ALREADY_CANCELLED',
+        });
+      }
       throw new AppError(
         'Cannot cancel assignment because shipment status changed concurrently.',
         {
@@ -475,6 +576,31 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
       );
     }
 
+    // Step 2: Transition active assignment -> cancelled.
+    updatedAssignment = await ShipmentAssignment.findOneAndUpdate(
+      scopeQueryToOrganization({ _id: validId, status: 'active' }, organizationId),
+      {
+        $set: {
+          status: 'cancelled',
+          cancelledAt,
+          cancellationReason,
+          updatedBy: userId,
+        },
+      },
+      {
+        returnDocument: 'after',
+        runValidators: true,
+      },
+    ).lean();
+
+    if (!updatedAssignment) {
+      throw new AppError('Assignment could not be cancelled due to a concurrent update.', {
+        statusCode: 409,
+        code: 'ASSIGNMENT_ALREADY_CANCELLED',
+      });
+    }
+
+    // Step 3: Append assignment_cancelled event; compensate safely if event persistence fails.
     assignmentCancelledEvent = await appendShipmentEvent({
       organizationId,
       shipmentId: linkedShipment._id,
@@ -488,36 +614,29 @@ export async function cancelAssignment({ organizationId, userId, assignmentId, i
       recordedBy: userId,
     });
   } catch (error) {
-    if (updatedShipment) {
-      await Shipment.findOneAndUpdate(
-        scopeQueryToOrganization({ _id: linkedShipment._id, status: 'pending' }, organizationId),
-        {
-          $set: {
-            status: 'assigned',
-            updatedBy: userId,
-          },
-        },
-      );
-    }
-    await ShipmentAssignment.findOneAndUpdate(
-      scopeQueryToOrganization({ _id: updatedAssignment._id, status: 'cancelled' }, organizationId),
-      {
-        $set: {
-          status: 'active',
-          cancelledAt: null,
-          cancellationReason: '',
-          updatedBy: userId,
-        },
-      },
-    );
+    await compensateAssignmentCancellation({
+      organizationId,
+      assignmentId: validId,
+      shipmentId: linkedShipment._id,
+      shipmentUpdated: Boolean(updatedShipment),
+      assignmentUpdated: Boolean(updatedAssignment),
+      userId,
+    });
     throw error;
   }
 
-  await releaseVehicleIfSafe({
-    organizationId,
-    vehicleId: existing.vehicle,
-    userId,
-  });
+  // Step 4: Safely release vehicle availability without failing an already-committed cancellation.
+  try {
+    await releaseVehicleIfSafe({
+      organizationId,
+      vehicleId: existing.vehicle,
+      userId,
+    });
+  } catch (releaseError) {
+    console.error(
+      `[vehicle-release-error] Failed to release vehicle ${String(existing.vehicle)} after assignment cancellation: ${releaseError?.message || 'Unknown error'}`,
+    );
+  }
 
   const populated = await ShipmentAssignment.findOne(
     scopeQueryToOrganization({ _id: updatedAssignment._id }, organizationId),

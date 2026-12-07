@@ -73,6 +73,12 @@ shipmentEventSchema.index(
   { unique: true, partialFilterExpression: { eventType: 'delivery_confirmed' } },
 );
 
+// Prevent duplicate assignment-scoped operational events per assignment lifecycle stage.
+shipmentEventSchema.index(
+  { organization: 1, assignment: 1, eventType: 1 },
+  { unique: true, partialFilterExpression: { assignment: { $type: 'objectId' } } },
+);
+
 function rejectEventMutation() {
   throw new Error('ShipmentEvent records are append-only and cannot be modified or deleted.');
 }
